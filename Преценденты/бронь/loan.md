@@ -2,43 +2,42 @@
 
 ```plantuml
 @startuml
-title Бронирование книги
+ title Бронирование книги (монолитная версия)
+ actor "Reader" as Reader
+ participant "Program" as Program
+ participant "LibraryManager" as Manager
+ participant "ReaderRegistry" as Readers
+ participant "BookCatalog" as Catalog
+ participant "CirculationManager" as Circulation
+ participant "JsonLibraryRepository" as Repository
+ participant "ConsoleNotificationAdapter" as Notification
 
-actor "Мученик" as MychennikUser
-participant "ABC Library System" as Facade
-database "Mychennik Storage" as MychennikStore
-database "Catalog Storage" as CatalogStore
-database "Circulation Storage" as CircStore
-
-MychennikUser -> Facade : searchBooks(title, author)
-activate Facade
-Facade -> CatalogStore : searchBooks(title, author)
-activate CatalogStore
-CatalogStore -> CatalogStore : searchBooks()
-CatalogStore --> Facade : books
-deactivate CatalogStore
-Facade -> MychennikUser : showResults()
-deactivate Facade
-
-MychennikUser -> Facade : reserveBook(mychennikId, bookId)
-activate Facade
-Facade -> MychennikStore : getMychennik(mychennikId)
-activate MychennikStore
-MychennikStore --> Facade : mychennik
-deactivate MychennikStore
-
-alt Мученик не найден
-    Facade -> MychennikUser : showError("Ошибка авторизации")
-else Мученик найден
-    Facade -> CircStore : reserve(bookId, mychennikId)
-    activate CircStore
-    CircStore -> CircStore : createReservation()
-    CircStore --> Facade : reservation
-    deactivate CircStore
-    
-    Facade -> MychennikUser : showReservationDetails()
-end
-deactivate Facade
-
+ Reader -> Program : selectReserveBook()
+ Program --> Reader : requestReaderAndBookId()
+ Reader -> Program : submitReservation(readerId, bookId)
+ Program -> Manager : ReserveBook(readerId, bookId)
+ Manager -> Circulation : Reserve(readerId, bookId)
+ Circulation -> Readers : Find(readerId)
+ Readers --> Circulation : reader
+ Circulation -> Catalog : FindBook(bookId)
+ Catalog --> Circulation : book
+ Circulation -> Catalog : CopiesForBook(bookId)
+ Catalog --> Circulation : copyStatuses
+ Circulation -> Circulation : checkDuplicateReservation()
+ Circulation -> Circulation : AssignWaitingReservations(bookId)
+ Circulation -> Catalog : CopiesForBook(bookId)
+ Catalog --> Circulation : updatedCopyStatuses
+ alt available copy exists
+   Circulation -> Circulation : updateCopyFields(status, readerId, reservedUntil)
+   Circulation -> Notification : Send(readerId, readyNotice)
+ else no available copy
+   Circulation -> Circulation : createWaitingReservation()
+ end
+ Circulation --> Manager : reservation
+ Manager -> Repository : Save(state)
+ Repository --> Manager : saved
+ Manager --> Program : reservation
+ Program --> Reader : showReservationStatus()
 @enduml
+
 ```

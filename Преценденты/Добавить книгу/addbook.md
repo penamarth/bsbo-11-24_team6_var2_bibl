@@ -3,103 +3,39 @@
 
 
 ```plantuml
-
-
-
 @startuml
+ title Добавление книги в фонд (монолитная версия)
+ actor "Administrator" as Admin
+ participant "Program" as Program
+ participant "LibraryManager" as Manager
+ participant "BookCatalog" as Catalog
+ participant "JsonLibraryRepository" as Repository
 
-title Добавление книги в фонд
+ Admin -> Program : selectAddBook()
+ Program -> Program : readBookFields()
+ Program -> Manager : AddBook(book)
+ Manager -> Catalog : AddBook(book)
+ Catalog -> Catalog : validateRequiredFields()
+ Catalog -> Catalog : checkUniqueBookId()
+ Catalog --> Manager : bookAdded
+ Manager -> Repository : Save(state)
+ Repository -> Repository : writeJsonAtomically()
+ Repository --> Manager : saved
+ Manager --> Program : success
+ Program --> Admin : showBookAdded()
 
-
-
-actor "Администратор" as Admin
-
-participant "ABC Library System" as Facade
-
-database "Catalog Storage" as CatalogStore
-
-participant "Cabinet (Composite)" as Cabinet
-
-
-
-Admin -> Facade : addBook(bookId, title, author)
-
-activate Facade
-
-Facade -> CatalogStore : addBook(book)
-
-activate CatalogStore
-
-CatalogStore -> CatalogStore : checkIdUnique()
-
-
-
-alt Книга уже существует
-
-&#x20;   CatalogStore --> Facade : error("Duplicate")
-
-&#x20;   Facade -> Admin : showError("Книга уже есть")
-
-else ID уникален
-
-&#x20;   CatalogStore --> Facade : ok
-
-&#x20;   Facade -> Admin : showSuccess("Книга добавлена")
-
-end
-
-deactivate CatalogStore
-
-deactivate Facade
-
-
-
-Admin -> Facade : addCopy(bookId, invNum)
-
-activate Facade
-
-Facade -> CatalogStore : addCopy(bookId, invNum)
-
-activate CatalogStore
-
-CatalogStore -> Cabinet : findFreeSlot()
-
-activate Cabinet
-
-Cabinet --> CatalogStore : slot
-
-deactivate Cabinet
-
-
-
-alt Нет свободных мест
-
-&#x20;   CatalogStore --> Facade : error("No space")
-
-&#x20;   Facade -> Admin : showError("Хранилище заполнено")
-
-else Место найдено
-
-&#x20;   CatalogStore -> Cabinet : slot.place(copy)
-
-&#x20;   activate Cabinet
-
-&#x20;   Cabinet --> CatalogStore : ok
-
-&#x20;   deactivate Cabinet
-
-&#x20;   
-
-&#x20;   CatalogStore --> Facade : ok
-
-&#x20;   Facade -> Admin : showSuccess("Экземпляр добавлен")
-
-end
-
-deactivate CatalogStore
-
-deactivate Facade
-
+ opt add physical copies
+   loop each copy
+     Admin -> Program : enterInventoryAndLocation()
+     Program -> Manager : AddCopy(bookId, inventory, location)
+     Manager -> Catalog : AddCopy(...)
+     Catalog -> Catalog : checkBookAndUniqueInventory()
+     Catalog --> Manager : copyAdded
+     Manager -> Repository : Save(state)
+     Repository --> Manager : saved
+   end
+ end
 @enduml
+
 
 ```
