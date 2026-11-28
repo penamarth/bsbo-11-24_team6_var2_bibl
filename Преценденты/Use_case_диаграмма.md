@@ -1,59 +1,47 @@
-
-
 ![usecase](../images/usecase.png)
-
-
-
 ```plantuml
 
 @startuml
-
 left to right direction
-
-skinparam packageStyle rect
-
+skinparam packageStyle rectangle
 skinparam actorStyle awesome
-
-
-
-actor "Читатель" as Mychennik
-
-actor "Библиотекарь" as Librarian
-
-actor "Администратор" as Admin
-
-
-
-rectangle "Информационная система библиотеки" {
-
-&#x20; usecase "Поиск книг в каталоге" as UC\_Search
-
-&#x20; usecase "Бронирование книги" as UC\_Reserve
-
-&#x20; usecase "Выдача книги" as UC\_Issue
-
-&#x20; usecase "Возврат книги" as UC\_Return
-
-&#x20; usecase "Управление фондом\\n(добавление/списание)" as UC\_Manage
-
+skinparam shadowing false
+skinparam usecase {
+  BackgroundColor #F7F9FC
+  BorderColor #34495E
+  ArrowColor #34495E
 }
 
+actor "Читатель\n(Mychennik)" as Reader
+actor "Библиотекарь" as Librarian
+actor "Администратор" as Admin
 
-Mychennik --> UC\_Search
+rectangle "Информационная система библиотеки" {
+  usecase "Поиск книг\nв каталоге" as Search
+  usecase "Бронирование\nкниги" as Reserve
+  usecase "Выдача\nкниги" as Issue
+  usecase "Возврат\nкниги" as Return
+  usecase "Управление\nбиблиотечным фондом" as Manage
+  usecase "Добавление книги\nи экземпляров" as AddBook
+  usecase "Добавление экземпляра\nк существующей книге" as AddCopy
+  usecase "Списание\nэкземпляра" as WriteOff
+}
 
-Mychennik --> UC\_Reserve
+Reader --> Search
+Reader --> Reserve
+Librarian --> Search
+Librarian --> Issue
+Librarian --> Return
+Admin --> Manage
 
+Manage .> AddBook : <<include>>
+Manage .> AddCopy : <<include>>
+Manage .> WriteOff : <<include>>
 
-Librarian --> UC\_Search
-
-Librarian --> UC\_Issue
-
-Librarian --> UC\_Return
-
-
-Admin --> UC\_Manage
-
+note bottom of Manage
+Управление фондом включает три операции:
+добавление новой записи, регистрацию экземпляров
+и списание экземпляра.
+end note
 @enduml
-
 ```
-
