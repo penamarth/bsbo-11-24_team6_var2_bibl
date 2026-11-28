@@ -1,524 +1,633 @@
-﻿using System;
+#nullable enable
+using System;
 using System.Collections.Generic;
+using System.IO;
 using System.Linq;
+using System.Text.Json;
 
-// Проект: ABC alesandriiskaya biblioteka cgorela
-namespace ABC_Library_System
+namespace LibraryMonolith;
+
+public sealed class Book
 {
-    // =========================================================
-    // 1. ENUMS & VALUE OBJECTS
-    // =========================================================
-    public enum CopyStatus { Available, OnLoan, Reserved, WrittenOff }
-    public enum ReservationStatus { Active, Fulfilled, Cancelled, Expired }
-    public enum MychennikStatus { Active, Blocked }
+    public string BookId { get; set; } = "";
+    public string Title { get; set; } = "";
+    public string Author { get; set; } = "";
+    public int Year { get; set; }
+    public string Description { get; set; } = "";
+}
 
-    // =========================================================
-    // 2. DOMAIN MODELS (Модель предметной области)
-    // =========================================================
-    public class Book
+public sealed class Mychennik
+{
+    public string Id { get; set; } = "";
+    public string FullName { get; set; } = "";
+    public string Phone { get; set; } = "";
+    public string Email { get; set; } = "";
+    public string Status { get; set; } = "Active";
+}
+
+public sealed class Loan
+{
+    public string LoanId { get; set; } = "";
+    public string ReaderId { get; set; } = "";
+    public string InventoryNumber { get; set; } = "";
+    public string BookId { get; set; } = "";
+    public DateTime IssuedAt { get; set; }
+    public DateTime DueAt { get; set; }
+    public DateTime? ReturnedAt { get; set; }
+}
+
+public sealed class Reservation
+{
+    public string ReservationId { get; set; } = "";
+    public string ReaderId { get; set; } = "";
+    public string BookId { get; set; } = "";
+    public string InventoryNumber { get; set; } = "";
+    public DateTime CreatedAt { get; set; }
+    public DateTime? ReadyUntil { get; set; }
+    public string Status { get; set; } = "Waiting";
+}
+
+public sealed class LibraryState
+{
+    public List<Book> Books { get; set; } = new();
+    public Dictionary<string, Dictionary<string, string>> Copies { get; set; } = new();
+    public List<Mychennik> Readers { get; set; } = new();
+    public List<Loan> Loans { get; set; } = new();
+    public List<Reservation> Reservations { get; set; } = new();
+}
+
+internal sealed class JsonLibraryRepository
+{
+    private static readonly JsonSerializerOptions Options = new() { WriteIndented = true, PropertyNameCaseInsensitive = true };
+    private readonly string _seedPath;
+    private readonly string _statePath;
+
+    public JsonLibraryRepository(string dataDirectory)
     {
-        public string BookId { get; } 
-        public string Title { get; }
-        public string Author { get; }
-        public int Year { get; }
-        public string Description { get; }
-
-        public Book(string bookId, string title, string author, int year, string description = "")
-        {
-            BookId = bookId ?? throw new ArgumentNullException(nameof(bookId));
-            Title = title ?? throw new ArgumentNullException(nameof(title));
-            Author = author;
-            Year = year;
-            Description = description;
-        }
-
-        public bool Matches(string title, string author)
-        {
-            if (!string.IsNullOrEmpty(title) && !Title.Contains(title, StringComparison.OrdinalIgnoreCase)) return false;
-            if (!string.IsNullOrEmpty(author) && !Author.Contains(author, StringComparison.OrdinalIgnoreCase)) return false;
-            return true;
-        }
+        _seedPath = Path.Combine(dataDirectory, "InitialLibraryData.json");
+        _statePath = Path.Combine(dataDirectory, "Monolith", "library-state.json");
     }
 
-    public class BookCopy
+    public LibraryState Load()
     {
-        public string InventoryNumber { get; }
-        public Book Book { get; }
-        public CopyStatus Status { get; internal set; }
-        public string LocationPath { get; internal set; }
-        public string HolderId { get; internal set; }
-        public DateTime? DueDate { get; internal set; }
+        if (File.Exists(_statePath))
+            return Read<LibraryState>(_statePath);
 
-        public BookCopy(string inventoryNumber, Book book, string locationPath)
-        {
-            InventoryNumber = inventoryNumber;
-            Book = book;
-            LocationPath = locationPath;
-            Status = CopyStatus.Available;
-        }
-
-        public bool IsAvailable() => Status == CopyStatus.Available;
+        LibraryState initial = Read<LibraryState>(_seedPath);
+        Save(initial);
+        return initial;
     }
 
-    public class Mychennik
+    public void Save(LibraryState state)
     {
-        public string Id { get; }
-        public string FullName { get; }
-        public string Phone { get; }
-        public string Email { get; }
-        public MychennikStatus Status { get; internal set; }
-
-        public Mychennik(string id, string fullName, string phone, string email)
-        {
-            Id = id;
-            FullName = fullName;
-            Phone = phone;
-            Email = email;
-            Status = MychennikStatus.Active;
-        }
+        string? directory = Path.GetDirectoryName(_statePath);
+        if (!string.IsNullOrWhiteSpace(directory)) Directory.CreateDirectory(directory);
+        string temporaryPath = _statePath + ".tmp";
+        File.WriteAllText(temporaryPath, JsonSerializer.Serialize(state, Options));
+        File.Move(temporaryPath, _statePath, true);
     }
 
-    public class Loan
+    private static T Read<T>(string path) where T : class
     {
-        public string Id { get; }
-        public string MychennikId { get; } 
-        public string InventoryNumber { get; }
-        public DateTime IssueDate { get; }
-        public DateTime DueDate { get; }
-        public DateTime? ReturnDate { get; internal set; }
+        if (!File.Exists(path))
+            throw new FileNotFoundException($"Не найден файл данных: {path}. Скопируйте Data/InitialLibraryData.json из архива.", path);
+        return JsonSerializer.Deserialize<T>(File.ReadAllText(path), Options)
+            ?? throw new InvalidDataException($"Не удалось прочитать JSON-файл: {path}");
+    }
+}
 
-        public Loan(string id, string mychennikId, string inventoryNumber, DateTime issueDate, DateTime dueDate)
-        {
-            Id = id;
-            MychennikId = mychennikId;
-            InventoryNumber = inventoryNumber;
-            IssueDate = issueDate;
-            DueDate = dueDate;
-        }
+internal sealed class BookCatalog
+{
+    private readonly LibraryState _state;
 
-        public bool IsOverdue(DateTime now) => !ReturnDate.HasValue && now.Date > DueDate.Date;
+    public BookCatalog(LibraryState state) => _state = state;
+
+    public IEnumerable<Book> SearchBooks(string title, string author)
+    {
+        return _state.Books.Where(book =>
+            (string.IsNullOrWhiteSpace(title) || book.Title.Contains(title, StringComparison.OrdinalIgnoreCase)) &&
+            (string.IsNullOrWhiteSpace(author) || book.Author.Contains(author, StringComparison.OrdinalIgnoreCase)));
     }
 
-    public class Reservation
-    {
-        public string Id { get; }
-        public string MychennikId { get; } 
-        public string BookId { get; }
-        public DateTime CreatedAt { get; }
-        public DateTime ExpiryDate { get; }
-        public ReservationStatus Status { get; internal set; }
+    public Book? FindBook(string bookId) =>
+        _state.Books.FirstOrDefault(book => book.BookId.Equals(bookId, StringComparison.OrdinalIgnoreCase));
 
-        public Reservation(string id, string mychennikId, string bookId, DateTime createdAt, DateTime expiryDate)
-        {
-            Id = id;
-            MychennikId = mychennikId;
-            BookId = bookId;
-            CreatedAt = createdAt;
-            ExpiryDate = expiryDate;
-            Status = ReservationStatus.Active;
-        }
+    public void AddBook(Book book)
+    {
+        book.BookId = book.BookId.Trim();
+        book.Title = book.Title.Trim();
+        book.Author = book.Author.Trim();
+        book.Description = book.Description.Trim();
+        if (string.IsNullOrWhiteSpace(book.BookId))
+            throw new InvalidOperationException("ID книги обязателен.");
+        if (FindBook(book.BookId) != null)
+            throw new InvalidOperationException("Книга с таким ID уже существует.");
+        if (string.IsNullOrWhiteSpace(book.Title) || string.IsNullOrWhiteSpace(book.Author))
+            throw new InvalidOperationException("Название и автор обязательны.");
+        if (book.Year < 1 || book.Year > DateTime.Now.Year)
+            throw new InvalidOperationException("Год издания указан некорректно.");
+        _state.Books.Add(book);
     }
 
-    // =========================================================
-    // 3. COMPOSITE PATTERN (Физическое хранилище)
-    // =========================================================
-    public abstract class StorageNode
+    public void AddCopy(string bookId, string inventoryNumber, string location)
     {
-        public string Name { get; }
-        protected StorageNode(string name) => Name = name;
-        public abstract Slot FindFreeSlot();
-        public abstract IEnumerable<BookCopy> GetAllCopies();
+        Book book = FindBook(bookId) ?? throw new InvalidOperationException("Книга с таким ID не найдена.");
+        inventoryNumber = inventoryNumber.Trim();
+        location = location.Trim();
+        if (string.IsNullOrWhiteSpace(inventoryNumber))
+            throw new InvalidOperationException("Инвентарный номер обязателен.");
+        if (_state.Copies.Keys.Any(key => key.Equals(inventoryNumber, StringComparison.OrdinalIgnoreCase)))
+            throw new InvalidOperationException("Инвентарный номер уже используется.");
+
+        _state.Copies[inventoryNumber] = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["bookId"] = book.BookId,
+            ["status"] = "Available",
+            ["location"] = string.IsNullOrWhiteSpace(location) ? "Не указано" : location,
+            ["currentReaderId"] = "",
+            ["dueDate"] = "",
+            ["reservedUntil"] = ""
+        };
     }
 
-    public class Cabinet : StorageNode
+    public Dictionary<string, string>? FindCopy(string inventoryNumber)
     {
-        public List<Shelf> Shelves { get; } = new();
-        public Cabinet(string name, int shelfCount, int slotsPerShelf) : base(name)
-        {
-            for (int i = 0; i < shelfCount; i++)
-                Shelves.Add(new Shelf($"{name}/S{i + 1}", slotsPerShelf));
-        }
-        public override Slot FindFreeSlot() => Shelves.Select(s => s.FindFreeSlot()).FirstOrDefault(s => s != null);
-        public override IEnumerable<BookCopy> GetAllCopies() => Shelves.SelectMany(s => s.GetAllCopies());
+        var pair = _state.Copies.FirstOrDefault(item =>
+            item.Key.Equals(inventoryNumber, StringComparison.OrdinalIgnoreCase));
+        return pair.Value;
     }
 
-    public class Shelf : StorageNode
+    public IEnumerable<KeyValuePair<string, Dictionary<string, string>>> CopiesForBook(string bookId) =>
+        _state.Copies.Where(item => item.Value.GetValueOrDefault("bookId") == bookId);
+
+    public void WriteOffCopy(string inventoryNumber)
     {
-        public List<Slot> Slots { get; } = new();
-        public Shelf(string name, int slotCount) : base(name)
-        {
-            for (int i = 0; i < slotCount; i++)
-                Slots.Add(new Slot($"{name}/C{i + 1}"));
-        }
-        public override Slot FindFreeSlot() => Slots.FirstOrDefault(s => s.IsFree());
-        public override IEnumerable<BookCopy> GetAllCopies() => Slots.Where(s => s.Copy != null).Select(s => s.Copy);
+        Dictionary<string, string> copy = FindCopy(inventoryNumber)
+            ?? throw new InvalidOperationException("Экземпляр с таким инвентарным номером не найден.");
+        string status = copy.GetValueOrDefault("status", "");
+        if (status is "OnLoan" or "Reserved")
+            throw new InvalidOperationException("Нельзя списать выданный или зарезервированный экземпляр.");
+        if (status == "WrittenOff")
+            throw new InvalidOperationException("Экземпляр уже списан.");
+        copy["status"] = "WrittenOff";
+    }
+}
+
+internal sealed class ReaderRegistry
+{
+    private readonly LibraryState _state;
+    public ReaderRegistry(LibraryState state) => _state = state;
+
+    public Mychennik? Find(string readerId) =>
+        _state.Readers.FirstOrDefault(reader => reader.Id.Equals(readerId, StringComparison.OrdinalIgnoreCase));
+
+    public Mychennik Register(string fullName, string phone, string email)
+    {
+        if (string.IsNullOrWhiteSpace(fullName))
+            throw new InvalidOperationException("ФИО читателя обязательно.");
+        string id;
+        do { id = "R-" + Guid.NewGuid().ToString("N")[..6].ToUpperInvariant(); }
+        while (Find(id) != null);
+
+        var reader = new Mychennik { Id = id, FullName = fullName.Trim(), Phone = phone.Trim(), Email = email.Trim() };
+        _state.Readers.Add(reader);
+        return reader;
+    }
+}
+
+internal sealed class ConsoleNotificationAdapter
+{
+    public void Send(string readerId, string message) => Console.WriteLine($"[Уведомление читателю {readerId}] {message}");
+}
+
+internal sealed class CirculationManager
+{
+    private readonly LibraryState _state;
+    private readonly BookCatalog _catalog;
+    private readonly ReaderRegistry _readers;
+    private readonly ConsoleNotificationAdapter _notifications;
+
+    public CirculationManager(LibraryState state, BookCatalog catalog, ReaderRegistry readers,
+        ConsoleNotificationAdapter notifications)
+    {
+        _state = state;
+        _catalog = catalog;
+        _readers = readers;
+        _notifications = notifications;
     }
 
-    public class Slot : StorageNode
+    public Reservation Reserve(string readerId, string bookId)
     {
-        public BookCopy Copy { get; internal set; }
-        public Slot(string name) : base(name) { }
-        public bool IsFree() => Copy == null;
+        ExpireReservations();
+        Mychennik reader = _readers.Find(readerId) ?? throw new InvalidOperationException("Читатель не найден.");
+        if (reader.Status != "Active") throw new InvalidOperationException("Читатель заблокирован.");
+        Book book = _catalog.FindBook(bookId) ?? throw new InvalidOperationException("Книга не найдена.");
+        if (!_catalog.CopiesForBook(bookId).Any(item => item.Value.GetValueOrDefault("status") != "WrittenOff"))
+            throw new InvalidOperationException("У книги нет действующих экземпляров.");
+        if (_state.Reservations.Any(item => item.ReaderId == readerId && item.BookId == bookId &&
+            item.Status is "Waiting" or "ReadyForPickup"))
+            throw new InvalidOperationException("У этого читателя уже есть действующая бронь на эту книгу.");
 
-        public void Place(BookCopy copy)
+        AssignWaitingReservations(bookId);
+        var available = _catalog.CopiesForBook(bookId)
+            .FirstOrDefault(item => item.Value.GetValueOrDefault("status") == "Available");
+        var reservation = new Reservation
         {
-            if (!IsFree()) throw new InvalidOperationException($"Ячейка {Name} занята");
-            Copy = copy;
-            copy.LocationPath = Name;
-        }
+            ReservationId = "RS-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),
+            ReaderId = readerId,
+            BookId = bookId,
+            CreatedAt = DateTime.Now,
+            Status = available.Value == null ? "Waiting" : "ReadyForPickup",
+            InventoryNumber = available.Value == null ? "" : available.Key,
+            ReadyUntil = available.Value == null ? null : DateTime.Now.AddDays(3)
+        };
 
-        public BookCopy Remove()
+        if (available.Value != null)
         {
-            var c = Copy;
-            Copy = null;
-            return c;
+            available.Value["status"] = "Reserved";
+            available.Value["currentReaderId"] = readerId;
+            available.Value["reservedUntil"] = reservation.ReadyUntil!.Value.ToString("O");
+            _notifications.Send(readerId, $"Книга «{book.Title}» готова к получению до {reservation.ReadyUntil:dd.MM.yyyy}.");
         }
-
-        public override Slot FindFreeSlot() => IsFree() ? this : null;
-        public override IEnumerable<BookCopy> GetAllCopies()
-        {
-            if (Copy != null) yield return Copy;
-        }
+        _state.Reservations.Add(reservation);
+        return reservation;
     }
 
-    // =========================================================
-    // 4. STORAGES (Репозитории данных)
-    // =========================================================
-    public class CatalogStorage
+    public Loan Issue(string readerId, string inventoryNumber, int days)
     {
-        private readonly Dictionary<string, Book> _books = new();
-        private readonly Dictionary<string, BookCopy> _copies = new();
-        public Cabinet MainCabinet { get; }
+        ExpireReservations();
+        if (days < 1 || days > 60) throw new InvalidOperationException("Срок выдачи должен быть от 1 до 60 дней.");
+        Mychennik reader = _readers.Find(readerId) ?? throw new InvalidOperationException("Читатель не найден.");
+        if (reader.Status != "Active") throw new InvalidOperationException("Читатель заблокирован.");
 
-        public CatalogStorage(int shelves = 5, int slotsPerShelf = 10)
+        List<Loan> activeLoans = _state.Loans.Where(item => item.ReaderId == readerId && item.ReturnedAt == null).ToList();
+        if (activeLoans.Count >= 5) throw new InvalidOperationException("Достигнут лимит в пять активных выдач.");
+        if (activeLoans.Any(item => item.DueAt.Date < DateTime.Now.Date))
+            throw new InvalidOperationException("У читателя есть просроченная книга.");
+
+        Dictionary<string, string> copy = _catalog.FindCopy(inventoryNumber)
+            ?? throw new InvalidOperationException("Экземпляр не найден.");
+        string status = copy.GetValueOrDefault("status", "");
+        if (status == "Reserved" && copy.GetValueOrDefault("currentReaderId") != readerId)
+            throw new InvalidOperationException("Экземпляр зарезервирован за другим читателем.");
+        if (status is not ("Available" or "Reserved"))
+            throw new InvalidOperationException("Экземпляр недоступен для выдачи.");
+
+        string bookId = copy.GetValueOrDefault("bookId", "");
+        DateTime now = DateTime.Now;
+        var loan = new Loan
         {
-            MainCabinet = new Cabinet("CAB-1", shelves, slotsPerShelf);
-        }
+            LoanId = "L-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant(),
+            ReaderId = readerId,
+            InventoryNumber = inventoryNumber,
+            BookId = bookId,
+            IssuedAt = now,
+            DueAt = now.AddDays(days)
+        };
+        copy["status"] = "OnLoan";
+        copy["currentReaderId"] = readerId;
+        copy["dueDate"] = loan.DueAt.ToString("O");
+        copy["reservedUntil"] = "";
 
-        public void AddBook(Book book)
-        {
-            if (_books.ContainsKey(book.BookId)) throw new InvalidOperationException("Книга уже существует");
-            _books[book.BookId] = book;
-        }
+        foreach (Reservation reservation in _state.Reservations.Where(item =>
+            item.ReaderId == readerId && item.BookId == bookId && item.InventoryNumber == inventoryNumber &&
+            item.Status == "ReadyForPickup"))
+            reservation.Status = "Completed";
 
-        public BookCopy AddCopy(string bookId, string inventoryNumber)
-        {
-            if (!_books.TryGetValue(bookId, out var book)) throw new InvalidOperationException("Книга не найдена");
-            if (_copies.ContainsKey(inventoryNumber)) throw new InvalidOperationException("Экземпляр уже существует");
-
-            var slot = MainCabinet.FindFreeSlot() ?? throw new InvalidOperationException("Нет свободных мест в хранилище");
-            var copy = new BookCopy(inventoryNumber, book, slot.Name);
-            slot.Place(copy);
-            _copies[inventoryNumber] = copy;
-            return copy;
-        }
-
-        public void WriteOffCopy(string inventoryNumber)
-        {
-            if (!_copies.TryGetValue(inventoryNumber, out var copy)) throw new InvalidOperationException("Экземпляр не найден");
-            if (copy.Status == CopyStatus.OnLoan) throw new InvalidOperationException("Нельзя списать выданный экземпляр");
-
-            copy.Status = CopyStatus.WrittenOff;
-        }
-
-        public BookCopy GetCopy(string inventoryNumber) => _copies.GetValueOrDefault(inventoryNumber);
-
-        public BookCopy FindAvailableCopy(string bookId) =>
-            _copies.Values.FirstOrDefault(c => c.Book.BookId == bookId && c.IsAvailable());
-
-        public List<Book> SearchBooks(string title, string author) =>
-            _books.Values.Where(b => b.Matches(title, author)).ToList();
+        _state.Loans.Add(loan);
+        _notifications.Send(readerId, $"Выдача оформлена. Верните книгу до {loan.DueAt:dd.MM.yyyy}.");
+        return loan;
     }
 
-    public class MychennikStorage
+    public Loan Return(string inventoryNumber)
     {
-        private readonly Dictionary<string, Mychennik> _mychenniks = new();
+        ExpireReservations();
+        Dictionary<string, string> copy = _catalog.FindCopy(inventoryNumber)
+            ?? throw new InvalidOperationException("Экземпляр не найден.");
+        Loan loan = _state.Loans.FirstOrDefault(item => item.InventoryNumber == inventoryNumber && item.ReturnedAt == null)
+            ?? throw new InvalidOperationException("Активная выдача для этого экземпляра не найдена.");
 
-        public Mychennik Register(string fullName, string phone, string email)
-        {
-            var mychennik = new Mychennik(Guid.NewGuid().ToString("N")[..8], fullName, phone, email);
-            _mychenniks[mychennik.Id] = mychennik;
-            return mychennik;
-        }
+        loan.ReturnedAt = DateTime.Now;
+        copy["status"] = "Available";
+        copy["currentReaderId"] = "";
+        copy["dueDate"] = "";
+        copy["reservedUntil"] = "";
 
-        public Mychennik GetMychennik(string id) => _mychenniks.GetValueOrDefault(id);
-
-        public void UpdateStatus(string id, MychennikStatus status)
-        {
-            if (_mychenniks.TryGetValue(id, out var m)) m.Status = status;
-        }
+        AssignWaitingReservations(loan.BookId);
+        return loan;
     }
 
-    public class CirculationStorage
+    public void CancelReservation(string reservationId)
     {
-        private readonly Dictionary<string, Loan> _loans = new();
-        private readonly Dictionary<string, List<Reservation>> _reservations = new();
-        private const int MaxBooksAllowed = 5;
+        Reservation reservation = _state.Reservations.FirstOrDefault(item => item.ReservationId == reservationId)
+            ?? throw new InvalidOperationException("Бронирование не найдено.");
+        if (reservation.Status is not ("Waiting" or "ReadyForPickup"))
+            throw new InvalidOperationException("Это бронирование уже завершено или отменено.");
 
-        public bool CanBorrowMore(string mychennikId, DateTime now)
+        if (reservation.Status == "ReadyForPickup" && !string.IsNullOrEmpty(reservation.InventoryNumber))
         {
-            var activeLoans = _loans.Values.Where(l => l.MychennikId == mychennikId && !l.ReturnDate.HasValue).ToList();
-            if (activeLoans.Count >= MaxBooksAllowed) return false;
-            if (activeLoans.Any(l => l.IsOverdue(now))) return false;
-            return true;
-        }
-
-        public Loan Issue(string mychennikId, string inventoryNumber, DateTime issueDate, DateTime dueDate)
-        {
-            var loan = new Loan(Guid.NewGuid().ToString("N")[..8], mychennikId, inventoryNumber, issueDate, dueDate);
-            _loans[loan.Id] = loan;
-            return loan;
-        }
-
-        public Loan Return(string inventoryNumber, DateTime returnDate)
-        {
-            var loan = _loans.Values.FirstOrDefault(l => l.InventoryNumber == inventoryNumber && !l.ReturnDate.HasValue);
-            if (loan == null) throw new InvalidOperationException("Активный заём не найден");
-            loan.ReturnDate = returnDate;
-            return loan;
-        }
-
-        public Reservation Reserve(string mychennikId, string bookId, DateTime now, TimeSpan lifetime)
-        {
-            if (!_reservations.ContainsKey(bookId))
-                _reservations[bookId] = new List<Reservation>();
-
-            var res = new Reservation(Guid.NewGuid().ToString("N")[..8], mychennikId, bookId, now, now.Add(lifetime));
-            _reservations[bookId].Add(res);
-            return res;
-        }
-
-        public void CancelReservation(string reservationId)
-        {
-            foreach (var queue in _reservations.Values)
+            Dictionary<string, string>? copy = _catalog.FindCopy(reservation.InventoryNumber);
+            if (copy != null && copy.GetValueOrDefault("currentReaderId") == reservation.ReaderId)
             {
-                var res = queue.FirstOrDefault(r => r.Id == reservationId);
-                if (res != null) { res.Status = ReservationStatus.Cancelled; return; }
+                copy["status"] = "Available";
+                copy["currentReaderId"] = "";
+                copy["reservedUntil"] = "";
             }
         }
-
-        public List<Loan> GetActiveLoans() => _loans.Values.Where(l => !l.ReturnDate.HasValue).ToList();
-
-        public List<Reservation> GetActiveReservations(string bookId) =>
-            _reservations.TryGetValue(bookId, out var list) ? list.Where(r => r.Status == ReservationStatus.Active).ToList() : new List<Reservation>();
+        reservation.Status = "Cancelled";
+        AssignWaitingReservations(reservation.BookId);
     }
 
-    // =========================================================
-    // 5. ADAPTERS (Внешние системы)
-    // =========================================================
-    public interface INotificationAdapter
+    public void AssignWaitingReservations(string bookId)
     {
-        void SendEmail(string email, string subject, string body);
+        List<Reservation> waiting = _state.Reservations
+            .Where(item => item.BookId == bookId && item.Status == "Waiting")
+            .OrderBy(item => item.CreatedAt).ToList();
+        if (waiting.Count == 0) return;
+
+        foreach (var available in _catalog.CopiesForBook(bookId)
+            .Where(item => item.Value.GetValueOrDefault("status") == "Available").ToList())
+        {
+            Reservation? next = waiting.FirstOrDefault();
+            if (next == null) break;
+
+            DateTime readyUntil = DateTime.Now.AddDays(3);
+            next.Status = "ReadyForPickup";
+            next.InventoryNumber = available.Key;
+            next.ReadyUntil = readyUntil;
+            available.Value["status"] = "Reserved";
+            available.Value["currentReaderId"] = next.ReaderId;
+            available.Value["reservedUntil"] = readyUntil.ToString("O");
+            Book? book = _catalog.FindBook(bookId);
+            _notifications.Send(next.ReaderId, $"Книга «{book?.Title}» готова к получению до {readyUntil:dd.MM.yyyy}.");
+            waiting.Remove(next);
+        }
     }
 
-    public class ConsoleNotificationAdapter : INotificationAdapter
+    public void ExpireReservations()
     {
-        public void SendEmail(string email, string subject, string body)
+        var affectedBookIds = new HashSet<string>();
+        foreach (Reservation reservation in _state.Reservations.Where(item =>
+            item.Status == "ReadyForPickup" && item.ReadyUntil.HasValue && item.ReadyUntil.Value < DateTime.Now).ToList())
         {
-            Console.WriteLine($"[EMAIL to {email}] {subject}: {body}");
-        }
-    }
-
-    // =========================================================
-    // 6. APPLICATION FACADE (Главный класс приложения)
-    // =========================================================
-    public class LibraryFacade
-    {
-        private readonly CatalogStorage _catalog;
-        private readonly MychennikStorage _mychenniks; 
-        private readonly CirculationStorage _circulation;
-        private readonly INotificationAdapter _notifier;
-
-        public LibraryFacade(INotificationAdapter notifier = null)
-        {
-            _catalog = new CatalogStorage();
-            _mychenniks = new MychennikStorage(); 
-            _circulation = new CirculationStorage();
-            _notifier = notifier ?? new ConsoleNotificationAdapter();
-        }
-
-        // --- Управление фондом ---
-        public void AddBook(string bookId, string title, string author, int year)
-        {
-            _catalog.AddBook(new Book(bookId, title, author, year));
-        }
-
-        public void AddCopy(string bookId, string inventoryNumber)
-        {
-            _catalog.AddCopy(bookId, inventoryNumber);
-        }
-
-        public void WriteOffCopy(string inventoryNumber)
-        {
-            _catalog.WriteOffCopy(inventoryNumber);
-        }
-
-        // --- Регистрация мучеников ---
-        public Mychennik RegisterMychennik(string fullName, string phone, string email)
-        {
-            return _mychenniks.Register(fullName, phone, email);
-        }
-
-        // --- Поиск ---
-        public List<Book> SearchBooks(string title, string author)
-        {
-            return _catalog.SearchBooks(title, author);
-        }
-
-        // --- Выдача книги ---
-        public bool StartIssueProcess()
-        {
-            Console.WriteLine("Начало процесса выдачи. Ожидание сканирования QR-кода мученика...");
-            return true;
-        }
-
-        public Mychennik ScanMychennikQR(string qrCode)
-        {
-            var mychennik = _mychenniks.GetMychennik(qrCode);
-            if (mychennik == null) throw new InvalidOperationException("Мученик не найден");
-            if (mychennik.Status == MychennikStatus.Blocked) throw new InvalidOperationException("Мученик заблокирован");
-            return mychennik;
-        }
-
-        public bool CheckMychennikEligibility(string mychennikId)
-        {
-            if (!_circulation.CanBorrowMore(mychennikId, DateTime.Now))
-                throw new InvalidOperationException("Мученик не может брать книги (лимит или просрочка)");
-            return true;
-        }
-
-        public void RequestBookScan() => Console.WriteLine("Ожидание сканирования штрихкода экземпляра...");
-
-        public BookCopy ScanBook(string inventoryNumber)
-        {
-            var copy = _catalog.GetCopy(inventoryNumber);
-            if (copy == null) throw new InvalidOperationException("Экземпляр не найден");
-            if (!copy.IsAvailable()) throw new InvalidOperationException("Экземпляр недоступен");
-            return copy;
-        }
-
-        public Loan ConfirmIssue(string mychennikId, string inventoryNumber, int daysToReturn)
-        {
-            var copy = _catalog.GetCopy(inventoryNumber);
-            var mychennik = _mychenniks.GetMychennik(mychennikId);
-
-            var dueDate = DateTime.Now.AddDays(daysToReturn);
-            var loan = _circulation.Issue(mychennikId, inventoryNumber, DateTime.Now, dueDate);
-
-            copy.Status = CopyStatus.OnLoan;
-            copy.HolderId = mychennikId;
-            copy.DueDate = dueDate;
-
-            _notifier.SendEmail(mychennik.Email, "Книга выдана", $"Вы взяли книгу до {dueDate:dd.MM.yyyy}");
-
-            Console.WriteLine($"Книга {inventoryNumber} выдана мученику {mychennik.FullName}. Срок: {dueDate:dd.MM.yyyy}");
-            return loan;
-        }
-
-        // --- Возврат книги ---
-        public Loan ReturnBook(string inventoryNumber)
-        {
-            var copy = _catalog.GetCopy(inventoryNumber) ?? throw new InvalidOperationException("Экземпляр не найден");
-            var loan = _circulation.Return(inventoryNumber, DateTime.Now);
-
-            copy.Status = CopyStatus.Available;
-            copy.HolderId = null;
-            copy.DueDate = null;
-
-            var reservations = _circulation.GetActiveReservations(copy.Book.BookId);
-            var nextInLine = reservations.FirstOrDefault();
-            if (nextInLine != null)
+            string releasedInventoryNumber = reservation.InventoryNumber;
+            Dictionary<string, string>? releasedCopy = string.IsNullOrEmpty(releasedInventoryNumber)
+                ? null
+                : _catalog.FindCopy(releasedInventoryNumber);
+            if (releasedCopy != null && releasedCopy.GetValueOrDefault("currentReaderId") == reservation.ReaderId)
             {
-                var mychennik = _mychenniks.GetMychennik(nextInLine.MychennikId);
-                _notifier.SendEmail(mychennik.Email, "Книга доступна",
-                    $"Книга {copy.Book.Title} ожидает вас на абонементе до {nextInLine.ExpiryDate:dd.MM.yyyy}");
-                nextInLine.Status = ReservationStatus.Fulfilled;
+                releasedCopy["status"] = "Available";
+                releasedCopy["currentReaderId"] = "";
+                releasedCopy["reservedUntil"] = "";
             }
 
-            return loan;
+            reservation.Status = "Expired";
+            reservation.InventoryNumber = "";
+            reservation.ReadyUntil = null;
+            affectedBookIds.Add(reservation.BookId);
         }
 
-        // --- Бронирование ---
-        public Reservation ReserveBook(string mychennikId, string bookId)
-        {
-            if (_mychenniks.GetMychennik(mychennikId) == null) throw new InvalidOperationException("Мученик не найден");
-            return _circulation.Reserve(mychennikId, bookId, DateTime.Now, TimeSpan.FromDays(3));
-        }
+        foreach (string bookId in affectedBookIds)
+            AssignWaitingReservations(bookId);
+    }
+}
 
-        public void CancelReservation(string reservationId)
-        {
-            _circulation.CancelReservation(reservationId);
-        }
+internal sealed class LibraryManager
+{
+    private readonly LibraryState _state;
+    private readonly JsonLibraryRepository _repository;
+    private readonly BookCatalog _catalog;
+    private readonly ReaderRegistry _readers;
+    private readonly CirculationManager _circulation;
 
-        // --- Аналитика ---
-        public void PrintActiveLoans()
+    public LibraryManager(JsonLibraryRepository repository, LibraryState state)
+    {
+        _repository = repository;
+        _state = state;
+        _catalog = new BookCatalog(state);
+        _readers = new ReaderRegistry(state);
+        _circulation = new CirculationManager(state, _catalog, _readers, new ConsoleNotificationAdapter());
+        _circulation.ExpireReservations();
+        Save();
+    }
+
+    public IEnumerable<Book> SearchBooks(string title, string author) => _catalog.SearchBooks(title, author);
+    public IEnumerable<KeyValuePair<string, Dictionary<string, string>>> CopiesForBook(string bookId) => _catalog.CopiesForBook(bookId);
+    public Book? FindBook(string id) => _catalog.FindBook(id);
+    public Mychennik? FindReader(string id) => _readers.Find(id);
+    public IEnumerable<Loan> Loans => _state.Loans;
+    public IEnumerable<Reservation> Reservations => _state.Reservations;
+
+    public void AddBook(Book book) { _catalog.AddBook(book); Save(); }
+    public void AddCopy(string bookId, string inventory, string location)
+    {
+        _catalog.AddCopy(bookId, inventory, location);
+        _circulation.AssignWaitingReservations(bookId);
+        Save();
+    }
+    public void WriteOffCopy(string inventory) { _catalog.WriteOffCopy(inventory); Save(); }
+    public Mychennik RegisterReader(string name, string phone, string email)
+    { Mychennik reader = _readers.Register(name, phone, email); Save(); return reader; }
+    public Reservation ReserveBook(string readerId, string bookId)
+    { Reservation reservation = _circulation.Reserve(readerId, bookId); Save(); return reservation; }
+    public Loan IssueBook(string readerId, string inventory, int days)
+    { Loan loan = _circulation.Issue(readerId, inventory, days); Save(); return loan; }
+    public Loan ReturnBook(string inventory) { Loan loan = _circulation.Return(inventory); Save(); return loan; }
+    public void CancelReservation(string id) { _circulation.CancelReservation(id); Save(); }
+    private void Save() => _repository.Save(_state);
+}
+
+internal static class Program
+{
+    private static LibraryManager _library = null!;
+
+    private static void Main()
+    {
+        try
         {
-            var loans = _circulation.GetActiveLoans();
-            Console.WriteLine($"\nАктивные займы ({loans.Count}):");
-            foreach (var l in loans)
-            {
-                Console.WriteLine($"  Экземпляр: {l.InventoryNumber}, Мученик: {l.MychennikId}, Срок: {l.DueDate:dd.MM.yyyy}");
-            }
+            string dataDirectory = FindDataDirectory();
+            var repository = new JsonLibraryRepository(dataDirectory);
+            LibraryState state = repository.Load();
+            _library = new LibraryManager(repository, state);
+            Console.WriteLine("=== Информационная система библиотеки — монолит ===");
+            Console.WriteLine($"Загружено книг: {state.Books.Count}; читателей: {state.Readers.Count}.");
+            Console.WriteLine($"Демонстрационные ID читателей: {string.Join(", ", state.Readers.Select(item => item.Id))}");
+            RunMenu();
+        }
+        catch (Exception exception)
+        {
+            Console.WriteLine("Не удалось запустить программу: " + exception.Message);
+            Console.WriteLine("Проверьте, что папка Data с InitialLibraryData.json находится рядом с проектом.");
+            Console.ReadKey();
         }
     }
 
-    // =========================================================
-    // 7. DEMO / PROGRAM
-    // =========================================================
-    internal static class Program
+    private static string FindDataDirectory()
     {
-        private static void Main()
+        foreach (string start in new[] { Environment.CurrentDirectory, AppContext.BaseDirectory })
         {
-            var facade = new LibraryFacade();
+            DirectoryInfo? current = new DirectoryInfo(start);
+            while (current != null)
+            {
+                string candidate = Path.Combine(current.FullName, "Data");
+                if (File.Exists(Path.Combine(candidate, "InitialLibraryData.json"))) return candidate;
+                current = current.Parent;
+            }
+        }
+        return Path.Combine(Environment.CurrentDirectory, "Data");
+    }
 
-            Console.WriteLine("=== ABC alesandriiskaya biblioteka cgorela ===");
-
-            // 1. Инициализация фонда
-            facade.AddBook("B-001", "Мастер и Маргарита", "Булгаков", 1967);
-            facade.AddBook("B-002", "Преступление и наказание", "Достоевский", 1866);
-
-            facade.AddCopy("B-001", "INV-001");
-            facade.AddCopy("B-001", "INV-002");
-            facade.AddCopy("B-002", "INV-003");
-
-            // 2. Регистрация мучеников
-            var anna = facade.RegisterMychennik("Анна Петрова", "+7-916-123", "anna@mail.ru");
-            var sergey = facade.RegisterMychennik("Сергей Иванов", "+7-903-987", "sergey@mail.ru");
-
-            // 3. Сценарий выдачи
-            Console.WriteLine("\n--- Выдача книги ---");
-            facade.StartIssueProcess();
-            facade.ScanMychennikQR(anna.Id);
-            facade.CheckMychennikEligibility(anna.Id);
-            facade.RequestBookScan();
-            facade.ScanBook("INV-001");
-            facade.ConfirmIssue(anna.Id, "INV-001", 14);
-
-            // 4. Попытка выдать тот же экземпляр
-            Console.WriteLine("\n--- Попытка выдать занятую книгу ---");
+    private static void RunMenu()
+    {
+        while (true)
+        {
+            Console.WriteLine();
+            Console.WriteLine("1. Поиск книг");
+            Console.WriteLine("2. Регистрация читателя");
+            Console.WriteLine("3. Добавление книги и экземпляров");
+            Console.WriteLine("4. Добавление экземпляра к существующей книге");
+            Console.WriteLine("5. Бронирование книги");
+            Console.WriteLine("6. Выдача книги");
+            Console.WriteLine("7. Возврат книги");
+            Console.WriteLine("8. Списание экземпляра");
+            Console.WriteLine("9. Активные выдачи");
+            Console.WriteLine("10. История бронирований");
+            Console.WriteLine("11. Отмена бронирования");
+            Console.WriteLine("0. Выход");
+            string choice = Read("Выберите действие: ");
             try
             {
-                facade.CheckMychennikEligibility(sergey.Id);
-                facade.ScanBook("INV-001"); // Ошибка!
+                switch (choice)
+                {
+                    case "1": SearchBooks(); break;
+                    case "2": RegisterReader(); break;
+                    case "3": AddBook(); break;
+                    case "4": AddCopy(); break;
+                    case "5": ReserveBook(); break;
+                    case "6": IssueBook(); break;
+                    case "7": ReturnBook(); break;
+                    case "8": WriteOffCopy(); break;
+                    case "9": ShowActiveLoans(); break;
+                    case "10": ShowReservations(); break;
+                    case "11": CancelReservation(); break;
+                    case "0": return;
+                    default: Console.WriteLine("Неизвестный пункт меню."); break;
+                }
             }
-            catch (Exception ex) { Console.WriteLine($"Ожидаемо: {ex.Message}"); }
+            catch (Exception exception)
+            {
+                Console.WriteLine("Операция не выполнена: " + exception.Message);
+            }
+        }
+    }
 
-            // 5. Бронирование
-            Console.WriteLine("\n--- Бронирование ---");
-            var res = facade.ReserveBook(sergey.Id, "B-001");
-            Console.WriteLine($"Создана бронь {res.Id} для {sergey.FullName}");
+    private static void SearchBooks()
+    {
+        string title = Read("Название (Enter — любое): ");
+        string author = Read("Автор (Enter — любой): ");
+        List<Book> books = _library.SearchBooks(title, author).ToList();
+        if (books.Count == 0) { Console.WriteLine("Книги не найдены."); return; }
+        foreach (Book book in books)
+        {
+            Console.WriteLine($"{book.BookId} | {book.Title} | {book.Author} | {book.Year}");
+            Console.WriteLine("  " + book.Description);
+            foreach (var copy in _library.CopiesForBook(book.BookId))
+                Console.WriteLine($"  {copy.Key} | {copy.Value.GetValueOrDefault("status")} | {copy.Value.GetValueOrDefault("location")}");
+        }
+    }
 
-            // 6. Возврат книги (уведомит следующего в очереди)
-            Console.WriteLine("\n--- Возврат книги ---");
-            facade.ReturnBook("INV-001");
+    private static void RegisterReader()
+    {
+        Mychennik reader = _library.RegisterReader(Read("ФИО: "), Read("Телефон: "), Read("Email: "));
+        Console.WriteLine($"Читатель зарегистрирован. ID: {reader.Id}");
+    }
 
-            // 7. Списание
-            Console.WriteLine("\n--- Списание ---");
-            facade.WriteOffCopy("INV-003");
-            Console.WriteLine("INV-003 списан.");
+    private static void AddBook()
+    {
+        var book = new Book
+        {
+            BookId = Read("ID книги: "),
+            Title = Read("Название: "),
+            Author = Read("Автор: "),
+            Year = ReadInt("Год издания: ", 1, DateTime.Now.Year),
+            Description = Read("Описание: ")
+        };
+        _library.AddBook(book);
+        Console.WriteLine("Библиографическая запись добавлена.");
+        int count = ReadInt("Количество экземпляров для добавления: ", 0, 100);
+        for (int i = 0; i < count; i++)
+        {
+            Console.WriteLine($"Экземпляр {i + 1} из {count}.");
+            _library.AddCopy(book.BookId, Read("Инвентарный номер: "), Read("Место хранения: "));
+            Console.WriteLine("Экземпляр добавлен.");
+        }
+    }
 
-            // 8. Аналитика
-            facade.PrintActiveLoans();
+    private static void AddCopy()
+    {
+        _library.AddCopy(Read("ID книги: "), Read("Инвентарный номер: "), Read("Место хранения: "));
+        Console.WriteLine("Экземпляр добавлен.");
+    }
+
+    private static void ReserveBook()
+    {
+        Reservation reservation = _library.ReserveBook(Read("ID читателя: "), Read("ID книги: "));
+        Console.WriteLine($"Бронь {reservation.ReservationId}; статус: {reservation.Status}; до: {reservation.ReadyUntil?.ToString("dd.MM.yyyy") ?? "ожидание возврата"}.");
+    }
+
+    private static void IssueBook()
+    {
+        Loan loan = _library.IssueBook(Read("ID читателя: "), Read("Инвентарный номер: "), ReadInt("Срок в днях (1–60): ", 1, 60));
+        Console.WriteLine($"Выдача {loan.LoanId} оформлена. Вернуть до {loan.DueAt:dd.MM.yyyy}.");
+    }
+
+    private static void ReturnBook()
+    {
+        Loan loan = _library.ReturnBook(Read("Инвентарный номер: "));
+        Console.WriteLine($"Экземпляр {loan.InventoryNumber} возвращён.");
+    }
+
+    private static void WriteOffCopy()
+    {
+        _library.WriteOffCopy(Read("Инвентарный номер: "));
+        Console.WriteLine("Экземпляр списан.");
+    }
+
+    private static void ShowActiveLoans()
+    {
+        List<Loan> items = _library.Loans.Where(item => item.ReturnedAt == null).ToList();
+        if (items.Count == 0) { Console.WriteLine("Активных выдач нет."); return; }
+        foreach (Loan loan in items)
+            Console.WriteLine($"{loan.LoanId} | {loan.InventoryNumber} | читатель {loan.ReaderId} | вернуть до {loan.DueAt:dd.MM.yyyy}");
+    }
+
+    private static void ShowReservations()
+    {
+        List<Reservation> items = _library.Reservations.OrderByDescending(item => item.CreatedAt).ToList();
+        if (items.Count == 0) { Console.WriteLine("История бронирований пуста."); return; }
+        foreach (Reservation reservation in items)
+            Console.WriteLine($"{reservation.ReservationId} | книга {reservation.BookId} | читатель {reservation.ReaderId} | {reservation.Status} | {reservation.CreatedAt:dd.MM.yyyy}");
+    }
+
+    private static void CancelReservation()
+    {
+        _library.CancelReservation(Read("ID бронирования: "));
+        Console.WriteLine("Бронирование отменено.");
+    }
+
+    private static string Read(string prompt)
+    {
+        Console.Write(prompt);
+        return (Console.ReadLine() ?? "").Trim();
+    }
+
+    private static int ReadInt(string prompt, int minimum, int maximum)
+    {
+        while (true)
+        {
+            string value = Read(prompt);
+            if (int.TryParse(value, out int result) && result >= minimum && result <= maximum) return result;
+            Console.WriteLine($"Введите целое число от {minimum} до {maximum}.");
         }
     }
 }
