@@ -1,3 +1,5 @@
+![class](images/class.png)
+```plantuml
 @startuml
 skinparam classAttributeIconSize 0
 skinparam packageStyle rectangle
@@ -138,3 +140,4 @@ Loan ..> Book : BookId
 Reservation ..> Mychennik : ReaderId
 Reservation ..> Book : BookId
 @enduml
+```
