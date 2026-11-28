@@ -1,3 +1,6 @@
+![usecase](../images/usecase.png)
+```plantuml
+
 @startuml
 left to right direction
 skinparam packageStyle rectangle
@@ -41,3 +44,4 @@ note bottom of Manage
 и списание экземпляра.
 end note
 @enduml
+```
