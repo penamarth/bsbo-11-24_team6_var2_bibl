@@ -10,13 +10,14 @@ left to right direction
 skinparam packageStyle rectangle
 skinparam actorStyle awesome
 skinparam shadowing false
+skinparam backgroundColor white
 skinparam usecase {
   BackgroundColor #F7F9FC
   BorderColor #34495E
   ArrowColor #34495E
 }
 
-actor "Читатель\n(Mychennik)" as Reader
+actor "Читатель" as Reader
 actor "Библиотекарь" as Librarian
 actor "Администратор" as Admin
 
@@ -47,9 +48,12 @@ note bottom of Manage
 добавление новой записи, регистрацию экземпляров
 и списание экземпляра.
 end note
-@enduml
 
-@enduml
+note "Уведомления программы:\n\n• Результат бронирования\n• Результат выдачи книги\n• Информация о возврате\n• Изменение статуса бронирования" as Notifications
 
+Reserve .. Notifications
+Issue .. Notifications
+Return .. Notifications
+@enduml
 ```
 
