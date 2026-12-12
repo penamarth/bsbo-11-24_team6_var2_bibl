@@ -1,145 +1,194 @@
 ![class](images/class.png)
 
-```plantuml
-@startuml
+```@startuml
 skinparam classAttributeIconSize 0
 skinparam packageStyle rectangle
 skinparam shadowing false
+skinparam linetype ortho
+skinparam nodesep 45
+skinparam ranksep 45
 hide empty members
 
-package "Управление библиотечным каталогом" {
-  class Book {
-    +BookId: string
-    +Title: string
-    +Author: string
-    +Year: int
-    +Description: string
-  }
+title ABC Library System — архитектура и агрегаты
 
-  class BookCatalog {
-    -state: LibraryState
-    +SearchBooks(title, author): IEnumerable<Book>
-    +FindBook(bookId): Book?
-    +AddBook(book): void
-    +AddCopy(bookId, inventoryNumber, location): void
-    +FindCopy(inventoryNumber): Dictionary<string,string>?
-    +WriteOffCopy(inventoryNumber): void
-    +CopiesForBook(bookId): IEnumerable<KeyValuePair<string, Dictionary<string,string>>>
-  }
+' =====================================
+' 1. CATALOG CONTEXT
+' =====================================
 
-  note right of BookCatalog
-    Данные физических экземпляров
-    хранятся в словаре по инвентарному
-    номеру. Отдельного класса BookCopy нет.
-    Поля записи: bookId, status, location,
-    currentReaderId, dueDate, reservedUntil.
-  end note
+package "1. Catalog Context" {
+
+    class Book <<Aggregate Root>> {
+        +BookId: String
+        +Title: String
+        +Author: String
+        +AddCopy()
+        +WriteOffCopy()
+    }
+
+    class BookCopy <<Entity>> {
+        +InventoryNumber: String
+        +Status: CopyStatus
+        +IsAvailable()
+    }
+
+    class Cabinet <<Entity>>
+    class Shelf <<Entity>>
+    class Slot <<Entity>>
+
+    Book *-- "1..*" BookCopy : содержит
+
+    Cabinet *-- Shelf
+    Shelf *-- Slot
+    Slot --> BookCopy : размещает
+
+    note bottom of Book
+      Агрегат книги:
+      Book — корень агрегата
+      BookCopy — физический экземпляр
+    end note
 }
 
-package "Реестр читателей" {
-  class Mychennik {
-    +Id: string
-    +FullName: string
-    +Phone: string
-    +Email: string
-    +Status: string
-  }
+' =====================================
+' 2. READER CONTEXT
+' =====================================
 
-  class ReaderRegistry {
-    +Find(readerId): Mychennik?
-    +Register(name, phone, email): Mychennik
-  }
+package "2. Reader Context" {
+
+    class Mychennik <<Aggregate Root>> {
+        +Id: String
+        +FullName: String
+        +Email: String
+        +Status: MychennikStatus
+        +Register()
+        +Block()
+    }
+
+    note bottom of Mychennik
+      Агрегат читателя:
+      Mychennik — корень агрегата
+    end note
 }
 
-package "Обслуживание читателей" {
-  class Reservation {
-    +ReservationId: string
-    +ReaderId: string
-    +BookId: string
-    +InventoryNumber: string
-    +CreatedAt: DateTime
-    +ReadyUntil: DateTime?
-    +Status: string
-  }
+' =====================================
+' 3. CIRCULATION CONTEXT
+' =====================================
 
-  class Loan {
-    +LoanId: string
-    +ReaderId: string
-    +InventoryNumber: string
-    +BookId: string
-    +IssuedAt: DateTime
-    +DueAt: DateTime
-    +ReturnedAt: DateTime?
-  }
+package "3. Circulation Context" {
 
-  class CirculationManager {
-    +Reserve(readerId, bookId): Reservation
-    +Issue(readerId, inventoryNumber, days): Loan
-    +Return(inventoryNumber): Loan
-    +CancelReservation(reservationId): void
-    +ExpireReservations(): void
-    +AssignWaitingReservations(bookId): void
-  }
+    class Loan <<Aggregate Root>> {
+        +Id: String
+        +DueDate: Date
+        +ReturnDate: Date
+        +Issue()
+        +Return()
+        +IsOverdue()
+    }
 
-  class ConsoleNotificationAdapter {
-    +Send(readerId, message): void
-  }
+    class Reservation <<Aggregate Root>> {
+        +Id: String
+        +Status: ReservationStatus
+        +CreatedAt: Date
+        +ExpiresAt: Date
+        +Cancel()
+        +Complete()
+    }
+
+    ' Паттерн State
+
+    interface IReservationState <<State>> {
+        +Handle()
+    }
+
+    class WaitingState
+    class ReadyForPickupState
+    class CompletedState
+    class CancelledState
+    class ExpiredState
+
+    Reservation --> IReservationState : текущее состояние
+
+    IReservationState <|.. WaitingState
+    IReservationState <|.. ReadyForPickupState
+    IReservationState <|.. CompletedState
+    IReservationState <|.. CancelledState
+    IReservationState <|.. ExpiredState
+
+    note bottom of Reservation
+      Агрегат бронирования:
+      Reservation — корень агрегата
+      IReservationState управляет
+      переходами между состояниями
+    end note
 }
 
-package "Координация приложения" {
-  class LibraryManager {
-    -catalog: BookCatalog
-    -readers: ReaderRegistry
-    -circulation: CirculationManager
-    -repository: JsonLibraryRepository
-    +SearchBooks(title, author): IEnumerable<Book>
-    +RegisterReader(name, phone, email): Mychennik
-    +AddBook(book): void
-    +AddCopy(bookId, inventoryNumber, location): void
-    +ReserveBook(readerId, bookId): Reservation
-    +IssueBook(readerId, inventoryNumber, days): Loan
-    +ReturnBook(inventoryNumber): Loan
-    +WriteOffCopy(inventoryNumber): void
-    +CancelReservation(reservationId): void
-  }
+' =====================================
+' 4. NOTIFICATION CONTEXT
+' =====================================
+
+package "4. Notification Context" {
+
+    interface INotificationAdapter <<Target>> {
+        +Send(message)
+    }
+
+    class ConsoleNotificationAdapter <<Adapter>> {
+        +Send(message)
+    }
+
+    class EmailNotificationAdapter <<Adapter>> {
+        +Send(message)
+    }
+
+    INotificationAdapter <|.. ConsoleNotificationAdapter
+    INotificationAdapter <|.. EmailNotificationAdapter
 }
 
-package "Сохранение состояния" {
-  class LibraryState {
-    +Books: List<Book>
-    +Readers: List<Mychennik>
-    +Copies: Dictionary<string, Dictionary<string,string>>
-    +Loans: List<Loan>
-    +Reservations: List<Reservation>
-  }
+' =====================================
+' 5. APPLICATION
+' =====================================
 
-  class JsonLibraryRepository {
-    +Load(): LibraryState
-    +Save(state): void
-  }
+package "Application Layer" {
+
+    class LibrarySystem <<Facade>> {
+        +AddBook()
+        +AddCopy()
+        +RegisterMychennik()
+        +SearchBooks()
+        +IssueBook()
+        +ReturnBook()
+        +ReserveBook()
+        +WriteOffCopy()
+    }
+
+    ' Паттерн Factory Method
+
+    abstract class BookFactory <<Creator>> {
+        +CreateBook(): Book
+    }
+
+    class StandardBookFactory <<Concrete Creator>> {
+        +CreateBook(): Book
+    }
+
+    BookFactory <|-- StandardBookFactory
+    BookFactory ..> Book : создаёт
 }
 
-BookCatalog --> LibraryState
-ReaderRegistry --> LibraryState
-CirculationManager --> LibraryState
-BookCatalog ..> Book
-ReaderRegistry ..> Mychennik
-CirculationManager ..> Loan
-CirculationManager ..> Reservation
-CirculationManager ..> ConsoleNotificationAdapter
-LibraryManager --> BookCatalog
-LibraryManager --> ReaderRegistry
-LibraryManager --> CirculationManager
-LibraryManager --> JsonLibraryRepository
-JsonLibraryRepository ..> LibraryState
-LibraryState o-- "0..*" Book
-LibraryState o-- "0..*" Mychennik
-LibraryState o-- "0..*" Loan
-LibraryState o-- "0..*" Reservation
-Loan ..> Mychennik : ReaderId
-Loan ..> Book : BookId
-Reservation ..> Mychennik : ReaderId
+' =====================================
+' RELATIONSHIPS BETWEEN CONTEXTS
+' =====================================
+
+LibrarySystem --> BookFactory
+LibrarySystem --> Book
+LibrarySystem --> Mychennik
+LibrarySystem --> Loan
+LibrarySystem --> Reservation
+LibrarySystem --> INotificationAdapter
+
+Loan ..> Mychennik : MychennikId
+Loan ..> BookCopy : InventoryNumber
+
+Reservation ..> Mychennik : MychennikId
 Reservation ..> Book : BookId
 @enduml
-
 ```
